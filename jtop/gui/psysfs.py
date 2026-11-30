@@ -576,7 +576,8 @@ class SYSFS(Page):
                 self._safe_addstr(y, bar_col, "n/a")
             else:
                 self._safe_addstr(y, bar_col, _bar(pct / 100.0 if pct else 0, 12), _bar_color(pct / 100.0 if pct else 0))
-                stats = " {:>3d}/255  ({:>5.1f}%)  mode: ".format(raw, pct or 0.0)
+                # Same widths as the TACH row (" cur/max ( pct%)") so "/", "(" and mode/RPM line up
+                stats = " {:>4d}/{:<4d} ({:>5.1f}%)  mode: ".format(raw, 255, pct or 0.0)
                 self._safe_addstr(y, stats_col, stats)
                 # 0=disabled (nothing driving fan), 1=userspace (nvfancontrol on Thor), 2=kernel driver
                 mode_attr = NColors.red() | curses.A_BOLD if en == 0 else \
@@ -604,7 +605,7 @@ class SYSFS(Page):
                 max_rpm = max(self._fan_max_rpm or 0, peak)
                 frac = rpm / float(max_rpm) if max_rpm > 0 else 0.0
                 self._safe_addstr(y, bar_col, _bar(frac, 12), _bar_color(frac))
-                # Same layout as the PWM row: " cur/max  ( pct%)"
+                # Same widths as the PWM row: " cur/max ( pct%)"
                 stats = " {:>4d}/{:<4d} ({:>5.1f}%)  RPM{}".format(rpm, max_rpm, frac * 100.0, suffix)
                 self._safe_addstr(y, stats_col, stats, attr)
             y += 1
