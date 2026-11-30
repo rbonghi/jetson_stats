@@ -236,7 +236,7 @@ class Chart(object):
 
     @staticmethod
     @lru_cache(maxsize=256)
-    def _stacked_tops(targets, limit):
+    def _stacked_tops(targets, limit, window=8):
         """
         Fit the tops (in eighths) of a stacked chart, largest series first.
 
@@ -246,6 +246,10 @@ class Chart(object):
         closest to the real chart: each non-zero segment as thick as its value
         but at least 1/8 (thin values show as a line), and the same total height.
         Dynamic programming from the innermost series outward.
+
+        Series crowded near each other can have no answer within one row; then
+        search the whole column. A chart too short for all of them (e.g. one row
+        and three series) has none at all: fall back to plain rounding.
         """
         inner = targets[::-1]
         # best[top] = (cost, tops so far) for the series processed so far
@@ -257,7 +261,7 @@ class Chart(object):
             center = int(round(target))
             following = {}
             for low, (cost, path) in best.items():
-                for top in range(max(low, center - 8), min(limit, center + 8) + 1):
+                for top in range(max(low, center - window), min(limit, center + window) + 1):
                     size = top - low
                     if (goal > 0 and size < 1) or (goal == 0 and size != 0):
                         continue
@@ -269,6 +273,10 @@ class Chart(object):
                         following[top] = (new_cost, path + (top,))
             best = following
             previous = target
+        if not best:
+            if window < limit:
+                return Chart._stacked_tops(targets, limit, limit)
+            return tuple(min(limit, max(1, int(round(x)))) if x > 0 else 0 for x in targets)
         # Add the error on the total height (outermost top)
         _, path = min(best.values(), key=lambda item: item[0] + abs(item[1][-1] - targets[0]))
         return path[::-1]
