@@ -69,6 +69,10 @@ class Page(ABC):
     def keyboard(self, key):
         pass
 
+    def wheel(self, direction):
+        """ Mouse wheel: direction is -1 (up) or +1 (down) """
+        pass
+
 
 class JTOPGUI:
     """
@@ -120,8 +124,8 @@ class JTOPGUI:
         # our program. We can make curses give us nicer values (such as curses.KEY_LEFT)
         # so it is easier on us.
         self.stdscr.keypad(True)
-        # Enable mouse mask
-        _, _ = curses.mousemask(curses.BUTTON1_CLICKED)
+        # Enable mouse mask (clicks + wheel; BUTTON5 is missing on old ncurses builds)
+        _, _ = curses.mousemask(curses.BUTTON1_CLICKED | curses.BUTTON4_PRESSED | getattr(curses, 'BUTTON5_PRESSED', 0))
         # Refreshing page curses loop
         # https://stackoverflow.com/questions/54409978/python-curses-refreshing-text-with-a-loop
         self.stdscr.nodelay(1)
@@ -295,10 +299,21 @@ class JTOPGUI:
         # Check event mouse
         if event == curses.KEY_MOUSE:
             try:
-                _, mx, my, _, _ = curses.getmouse()
-                # Run event menu controller
-                status_mouse = self.event_menu(mx, my)
-                self.mouse = (mx, my)
+                _, mx, my, _, bstate = curses.getmouse()
+                wheel = 0
+                if bstate & curses.BUTTON4_PRESSED:
+                    wheel = -1
+                elif bstate & getattr(curses, 'BUTTON5_PRESSED', 0):
+                    wheel = 1
+                if wheel:
+                    # Wheel is never a click: don't feed it to the menu or page buttons
+                    page = self.pages[self.n_page]
+                    if not (page.dialog_window and page.dialog_window.enable_dialog_window):
+                        page.wheel(wheel)
+                else:
+                    # Run event menu controller
+                    status_mouse = self.event_menu(mx, my)
+                    self.mouse = (mx, my)
             except curses.error:
                 pass
         return status_keyboard or status_mouse
