@@ -41,6 +41,10 @@ _THERMAL = "/sys/devices/virtual/thermal"
 _NVPMODEL_CONFS = (
     "/etc/nvpmodel.conf",
 )
+# nvfancontrol FAN_PROFILE rows are "TEMP HYST PWM RPM"; the largest RPM is
+# the fan's full-scale speed, used to size the TACH bar.
+_NVFANCONTROL_CONF = "/etc/nvfancontrol.conf"
+_RE_FAN_PROFILE_ROW = re.compile(r"^\s*(-?\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
 _RE_PARAM = re.compile(r"<\s*PARAM\s+TYPE=(\w+)\s+NAME=(\w+)\s*>")
 _RE_MODE = re.compile(r"<\s*POWER_MODEL\s+ID=(\d+)\s+NAME=(\w+)\s*>")
 
@@ -127,6 +131,31 @@ def _bar_color(fraction):
     if fraction > 0.50:
         return NColors.cyan()
     return NColors.green()
+
+
+def _parse_fan_max_rpm(path=_NVFANCONTROL_CONF):
+    """Largest RPM listed in any FAN_PROFILE of nvfancontrol.conf, or None."""
+    try:
+        with open(path) as fh:
+            lines = fh.readlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    max_rpm = None
+    in_profile = False
+    for line in lines:
+        line = line.split("#", 1)[0]
+        if "FAN_PROFILE" in line:
+            in_profile = True
+            continue
+        if in_profile and "}" in line:
+            in_profile = False
+            continue
+        if in_profile:
+            m = _RE_FAN_PROFILE_ROW.match(line)
+            if m:
+                rpm = int(m.group(4))
+                max_rpm = rpm if max_rpm is None else max(max_rpm, rpm)
+    return max_rpm or None
 
 
 def _find_nvpmodel_conf():
@@ -239,6 +268,9 @@ class SYSFS(Page):
             for tach in sorted(glob(os.path.join(h, "fan[0-9]_input"))) + \
                     ([os.path.join(h, "rpm")] if os.path.exists(os.path.join(h, "rpm")) else []):
                 self._tachs.append((hname, tach))
+        # Full-scale RPM for the TACH bar; falls back to the peak seen this session
+        self._fan_max_rpm = _parse_fan_max_rpm()
+        self._tach_peak = {}
         # Panel 5 — nvpmodel conf (one-time parse)
         self._nvp_conf_path = _find_nvpmodel_conf()
         self._nvp_params = {}
@@ -567,10 +599,14 @@ class SYSFS(Page):
                 warn = rpm == 0 and len(self._pwms) == 1 and len(self._tachs) == 1 and (self._cached_int(self._pwms[0][1]) or 0) > 0
                 attr = NColors.red() | curses.A_BOLD if warn else NColors.green()
                 suffix = "  (PWM>0 but no rotation)" if warn else ""
-                # {:>7d} aligns the number's last digit under the last '5' of
-                # "N/255" in the PWM row (leading space + {:>3d}/255 = 8 chars).
-                # 3 spaces before "RPM" places it under the "(30.2%)" column.
-                self._safe_addstr(y, stats_col, " {:>7d}   RPM{}".format(rpm, suffix), attr)
+                peak = max(self._tach_peak.get(tach_path, 0), rpm)
+                self._tach_peak[tach_path] = peak
+                max_rpm = max(self._fan_max_rpm or 0, peak)
+                frac = rpm / float(max_rpm) if max_rpm > 0 else 0.0
+                self._safe_addstr(y, bar_col, _bar(frac, 12), _bar_color(frac))
+                # Same layout as the PWM row: " cur/max  ( pct%)"
+                stats = " {:>4d}/{:<4d} ({:>5.1f}%)  RPM{}".format(rpm, max_rpm, frac * 100.0, suffix)
+                self._safe_addstr(y, stats_col, stats, attr)
             y += 1
         return y + 1
 
