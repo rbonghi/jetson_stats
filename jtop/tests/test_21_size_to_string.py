@@ -21,6 +21,8 @@ from ..gui.lib.common import size_to_string, size_min
 
 @pytest.mark.parametrize("mib, expected", [
     (999, "999M"),
+    (999.5, "999M"),
+    (999.96, "1.0G"),
     (1000, "1.0G"),
     (1010, "1.0G"),
     (1023, "1.0G"),
@@ -37,4 +39,14 @@ def test_size_min_divider_matches_unit():
     assert unit == 'G'
     assert divider == 1024 * 1024
     assert szw == 1.0
+
+
+def test_size_min_stops_at_largest_unit():
+    # 1010 TiB has no larger label, it must stay in T instead of raising IndexError
+    szw, divider, unit = size_min(1010 * 1024 ** 3, start='k')
+    assert unit == 'T'
+    assert divider == 1024 ** 3
+    assert szw == 1010.0
+
+
 # EOF
