@@ -109,11 +109,14 @@ def find_unit(size, power, divider=1.0, n=0, start=''):
     power_labels = ['m', '', 'k', 'M', 'G', 'T']
     if size is None:
         size = 0
-    while size > power - 1:
+    idx = power_labels.index(start)
+    # With power 1024, values from 1000 to 1023 would need five digits (e.g. 1010M).
+    # Move to the next unit once the displayed value reaches 1000 so it fits in four
+    # characters, and stop at the largest label.
+    while round(size, 1) >= min(power, 1000) and n + idx < len(power_labels) - 1:
         divider *= power
         size /= power
         n += 1
-    idx = power_labels.index(start)
     return round(size, 1), divider, power_labels[n + idx]
 
 
