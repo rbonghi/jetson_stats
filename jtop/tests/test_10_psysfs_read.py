@@ -39,24 +39,31 @@ def test_read_sensor_not_ready(monkeypatch, reader):
 
 def test_parse_fan_max_rpm(tmp_path):
     conf = tmp_path / "nvfancontrol.conf"
+    # The largest RPM of each fan is in a later row / later profile, not the first one
     conf.write_text(
         "POLLING_INTERVAL 2\n"
         "<FAN 1>\n"
         "\tFAN_CONTROL close_loop {\n"
         "\t\tRPM_TOLERANCE 100\n"
         "\t}\n"
-        "\tFAN_PROFILE cool {\n"
-        "\t\t#TEMP HYST PWM RPM\n"
-        "\t\t0 0 255 5371\n"
-        "\t\t45 0 77 1750\n"
-        "\t}\n"
         "\tFAN_PROFILE quiet {\n"
-        "\t\t0 0 200 4000\n"
+        "\t\t#TEMP HYST PWM RPM\n"
+        "\t\t0 0 77 1750\n"
+        "\t\t45 0 200 4000\n"
         "\t}\n"
-        "\tKICKSTART_PWM 51\n")
-    assert psysfs._parse_fan_max_rpm(str(conf)) == 5371
+        "\tFAN_PROFILE cool {\n"
+        "\t\t0 0 102 2300\n"
+        "\t\t15 0 255 5371  # full speed\n"
+        "\t}\n"
+        "\tKICKSTART_PWM 51\n"
+        "<FAN 2>\n"
+        "\tFAN_PROFILE cool {\n"
+        "\t\t0 0 140 2900\n"
+        "\t\t15 0 255 3600\n"
+        "\t}\n")
+    assert psysfs._parse_fan_max_rpm(str(conf)) == {1: 5371, 2: 3600}
 
 
 def test_parse_fan_max_rpm_missing(tmp_path):
-    assert psysfs._parse_fan_max_rpm(str(tmp_path / "missing.conf")) is None
+    assert psysfs._parse_fan_max_rpm(str(tmp_path / "missing.conf")) == {}
 # EOF

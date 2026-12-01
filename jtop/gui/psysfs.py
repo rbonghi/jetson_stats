@@ -41,10 +41,14 @@ _THERMAL = "/sys/devices/virtual/thermal"
 _NVPMODEL_CONFS = (
     "/etc/nvpmodel.conf",
 )
-# nvfancontrol FAN_PROFILE rows are "TEMP HYST PWM RPM"; the largest RPM is
-# the fan's full-scale speed, used to size the TACH bar.
+# nvfancontrol FAN_PROFILE rows are "TEMP HYST PWM RPM"; the largest RPM of a
+# <FAN n> section is that fan's full-scale speed, used to size its TACH bar.
 _NVFANCONTROL_CONF = "/etc/nvfancontrol.conf"
+_RE_FAN_SECTION = re.compile(r"<\s*FAN\s+(\d+)\s*>")
 _RE_FAN_PROFILE_ROW = re.compile(r"^\s*(-?\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
+# PWM and TACH rows share " cur/max ( pct%)  " so "/", "(" and mode/RPM line up;
+# 5 digits fit any fan RPM
+_FAN_STATS = " {:>5d}/{:<5d} ({:>5.1f}%)  "
 _RE_PARAM = re.compile(r"<\s*PARAM\s+TYPE=(\w+)\s+NAME=(\w+)\s*>")
 _RE_MODE = re.compile(r"<\s*POWER_MODEL\s+ID=(\d+)\s+NAME=(\w+)\s*>")
 
@@ -134,16 +138,22 @@ def _bar_color(fraction):
 
 
 def _parse_fan_max_rpm(path=_NVFANCONTROL_CONF):
-    """Largest RPM listed in any FAN_PROFILE of nvfancontrol.conf, or None."""
+    """{fan number: largest RPM in its FAN_PROFILEs} from nvfancontrol.conf ({} if none)."""
     try:
         with open(path) as fh:
             lines = fh.readlines()
     except (OSError, UnicodeDecodeError):
-        return None
-    max_rpm = None
+        return {}
+    max_rpm = {}
+    fan = 1
     in_profile = False
     for line in lines:
         line = line.split("#", 1)[0]
+        section = _RE_FAN_SECTION.search(line)
+        if section:
+            fan = int(section.group(1))
+            in_profile = False
+            continue
         if "FAN_PROFILE" in line:
             in_profile = True
             continue
@@ -154,8 +164,9 @@ def _parse_fan_max_rpm(path=_NVFANCONTROL_CONF):
             m = _RE_FAN_PROFILE_ROW.match(line)
             if m:
                 rpm = int(m.group(4))
-                max_rpm = rpm if max_rpm is None else max(max_rpm, rpm)
-    return max_rpm or None
+                if rpm > 0:
+                    max_rpm[fan] = max(max_rpm.get(fan, 0), rpm)
+    return max_rpm
 
 
 def _find_nvpmodel_conf():
@@ -265,10 +276,11 @@ class SYSFS(Page):
             for pwm in sorted(glob(os.path.join(h, "pwm[0-9]"))):
                 en = pwm + "_enable"
                 self._pwms.append((hname, pwm, en if os.path.exists(en) else None))
-            for tach in sorted(glob(os.path.join(h, "fan[0-9]_input"))) + \
-                    ([os.path.join(h, "rpm")] if os.path.exists(os.path.join(h, "rpm")) else []):
+            # Same tach files as jtop/core/fan.py; rpm and rpm_measured are alternatives
+            single = [os.path.join(h, f) for f in ("rpm", "rpm_measured") if os.path.exists(os.path.join(h, f))][:1]
+            for tach in sorted(glob(os.path.join(h, "fan[0-9]_input"))) + single:
                 self._tachs.append((hname, tach))
-        # Full-scale RPM for the TACH bar; falls back to the peak seen this session
+        # Full-scale RPM per <FAN n> for the TACH bars; falls back to the peak seen this session
         self._fan_max_rpm = _parse_fan_max_rpm()
         self._tach_peak = {}
         # Panel 5 — nvpmodel conf (one-time parse)
@@ -576,8 +588,7 @@ class SYSFS(Page):
                 self._safe_addstr(y, bar_col, "n/a")
             else:
                 self._safe_addstr(y, bar_col, _bar(pct / 100.0 if pct else 0, 12), _bar_color(pct / 100.0 if pct else 0))
-                # Same widths as the TACH row (" cur/max ( pct%)") so "/", "(" and mode/RPM line up
-                stats = " {:>4d}/{:<4d} ({:>5.1f}%)  mode: ".format(raw, 255, pct or 0.0)
+                stats = _FAN_STATS.format(raw, 255, pct or 0.0) + "mode: "
                 self._safe_addstr(y, stats_col, stats)
                 # 0=disabled (nothing driving fan), 1=userspace (nvfancontrol on Thor), 2=kernel driver
                 mode_attr = NColors.red() | curses.A_BOLD if en == 0 else \
@@ -586,7 +597,7 @@ class SYSFS(Page):
             y += 1
 
         # Tachometers
-        for hname, tach_path in self._tachs:
+        for idx, (hname, tach_path) in enumerate(self._tachs):
             rpm = self._cached_int(tach_path)
             fname = os.path.basename(tach_path)
             self._safe_addstr(y, 3, "{:<{w}}".format(_fmt_label("TACH", fname, hname), w=label_w))
@@ -602,11 +613,15 @@ class SYSFS(Page):
                 suffix = "  (PWM>0 but no rotation)" if warn else ""
                 peak = max(self._tach_peak.get(tach_path, 0), rpm)
                 self._tach_peak[tach_path] = peak
-                max_rpm = max(self._fan_max_rpm or 0, peak)
+                # One fan in the conf covers every tach; otherwise the n-th tach is <FAN n>
+                if len(self._fan_max_rpm) == 1:
+                    conf_max = next(iter(self._fan_max_rpm.values()))
+                else:
+                    conf_max = self._fan_max_rpm.get(idx + 1, 0)
+                max_rpm = max(conf_max, peak)
                 frac = rpm / float(max_rpm) if max_rpm > 0 else 0.0
                 self._safe_addstr(y, bar_col, _bar(frac, 12), _bar_color(frac))
-                # Same widths as the PWM row: " cur/max ( pct%)"
-                stats = " {:>4d}/{:<4d} ({:>5.1f}%)  RPM{}".format(rpm, max_rpm, frac * 100.0, suffix)
+                stats = _FAN_STATS.format(rpm, max_rpm, frac * 100.0) + "RPM" + suffix
                 self._safe_addstr(y, stats_col, stats, attr)
             y += 1
         return y + 1
