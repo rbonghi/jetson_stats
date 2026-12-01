@@ -248,8 +248,12 @@ class Chart(object):
         Dynamic programming from the innermost series outward.
 
         Series crowded near each other can have no answer within one row; then
-        search the whole column. A chart too short for all of them (e.g. one row
-        and three series) has none at all: fall back to plain rounding.
+        widen the search to len(targets) + 1 rows. That always has an answer if
+        any exists: rounding each top up to a cell border, one row above the
+        previous one if needed, is valid and moves no top more than
+        len(targets) rows. So the cost depends on the number of series, not on
+        the chart height. A chart too short for all of them (e.g. one row and
+        three series) has no answer at all: fall back to plain rounding.
         """
         inner = targets[::-1]
         # best[top] = (cost, tops so far) for the series processed so far
@@ -274,8 +278,9 @@ class Chart(object):
             best = following
             previous = target
         if not best:
-            if window < limit:
-                return Chart._stacked_tops(targets, limit, limit)
+            wide = 8 * (len(targets) + 1)
+            if window < wide and window < limit:
+                return Chart._stacked_tops(targets, limit, wide)
             return tuple(min(limit, max(1, int(round(x)))) if x > 0 else 0 for x in targets)
         # Add the error on the total height (outermost top)
         _, path = min(best.values(), key=lambda item: item[0] + abs(item[1][-1] - targets[0]))
