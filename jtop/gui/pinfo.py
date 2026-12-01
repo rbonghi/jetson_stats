@@ -26,6 +26,7 @@ from .jtopgui import Page
 from .lib.colors import NColors
 from .lib.smallbutton import HideButton
 from .lib.common import plot_name_info, plot_dictionary
+from .lib.scroll import ScrollView
 # Regex
 VERSION_RE = re.compile(r""".*__version__ = ["'](.*?)['"]""", re.S)
 COPYRIGHT_RE = re.compile(r""".*__copyright__ = ["'](.*?)['"]""", re.S)
@@ -89,6 +90,8 @@ class INFO(Page):
 
     def __init__(self, stdscr, jetson):
         super(INFO, self).__init__("INFO", stdscr, jetson)
+        # Content is taller than a typical ssh terminal; draw through a scroll viewport
+        self._scroll = ScrollView(stdscr)
         # Store serial number
         self._hide_serial_number = None
         hardware = self.jetson.board['hardware']
@@ -113,14 +116,17 @@ class INFO(Page):
                                                                         email=get_var(EMAIL_RE))
         self.stdscr.addstr(first, 0, string_author, curses.A_BOLD)
         self.stdscr.addstr(first + 1, 0, "Website: https://rnext.it/jetson_stats", curses.A_BOLD)
+        # Everything below the author lines scrolls
+        view = self._scroll.begin(first + 2)
+        mouse = self._scroll.mouse(mouse)
         # Plot platform
-        platform_size_y, platform_size_x = plot_dictionary(self.stdscr, start_pos, 1, 'Platform', self.jetson.board['platform'])
+        platform_size_y, platform_size_x = plot_dictionary(view, start_pos, 1, 'Platform', self.jetson.board['platform'])
         # Plot libraries
-        libraries_size_y, libraries_size_x = plot_libraries(self.stdscr, start_pos + platform_size_y + 1, 1, self.jetson.board['libraries'])
+        libraries_size_y, libraries_size_x = plot_libraries(view, start_pos + platform_size_y + 1, 1, self.jetson.board['libraries'])
         # Plot CPU static info
         cpu_info = self.jetson.board.get('cpu', {})
         if cpu_info:
-            plot_cpu_info(self.stdscr, start_pos + platform_size_y + 1 + libraries_size_y + 1, 1, cpu_info)
+            plot_cpu_info(view, start_pos + platform_size_y + 1 + libraries_size_y + 1, 1, cpu_info)
         # Plot hardware
         right_col_x = 1 + platform_size_x + 7
         size_hardware_x = width - right_col_x - 1
@@ -129,12 +135,13 @@ class INFO(Page):
         if 'Serial Number' in self.jetson.board['hardware']:
             if self.jetson.board['hardware']['Serial Number']:
                 try:
-                    self.stdscr.addstr(start_pos, right_col_x, "Serial Number:", curses.A_BOLD)
+                    view.addstr(start_pos, right_col_x, "Serial Number:", curses.A_BOLD)
                 except curses.error:
                     pass
+                self._hide_serial_number.stdscr = view
                 self._hide_serial_number.update(start_pos, right_col_x + 15, key=key, mouse=mouse)
                 offset_y_sn = 1
-        hardware_size_y, hardware_size_x = plot_hardware(self.stdscr,
+        hardware_size_y, hardware_size_x = plot_hardware(view,
                                                          start_pos + offset_y_sn,
                                                          right_col_x,
                                                          self.jetson.board['hardware'], size_hardware_x)
@@ -142,6 +149,13 @@ class INFO(Page):
         # Plot interfaces
         interfaces = self.jetson.local_interfaces["interfaces"]
         hostname = self.jetson.local_interfaces["hostname"]
-        plot_name_info(self.stdscr, start_pos + hardware_size_y + 1, right_col_x, "Hostname", hostname)
-        interfaces_size_y, interfaces_size_x = plot_dictionary(self.stdscr, start_pos + hardware_size_y + 2, right_col_x, 'Interfaces', interfaces)
+        plot_name_info(view, start_pos + hardware_size_y + 1, right_col_x, "Hostname", hostname)
+        interfaces_size_y, interfaces_size_x = plot_dictionary(view, start_pos + hardware_size_y + 2, right_col_x, 'Interfaces', interfaces)
+        self._scroll.end()
+
+    def keyboard(self, key):
+        self._scroll.keyboard(key)
+
+    def wheel(self, direction):
+        self._scroll.wheel(direction)
 # EOF

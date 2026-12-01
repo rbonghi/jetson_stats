@@ -24,6 +24,7 @@ from glob import glob
 
 from .jtopgui import Page
 from .lib.colors import NColors
+from .lib.scroll import ScrollView
 
 # Optional: per-block codec utilization via NVML (Thor + Orin w/ nvidia-ml-py).
 # Panel simply hides if unavailable.
@@ -211,6 +212,9 @@ class SYSFS(Page):
 
     def __init__(self, stdscr, jetson):
         super(SYSFS, self).__init__("SYSFS", stdscr, jetson)
+        # Panels are taller than a typical ssh terminal; draw through a scroll viewport
+        self._scroll = ScrollView(stdscr)
+        self._view = stdscr
         # Throttled read cache: path -> (value, monotonic_timestamp).
         # Used by _cached_int/_cached_str in panels where sub-second updates
         # aren't meaningful (rails, fans). OC counters and devfreq still read
@@ -279,7 +283,7 @@ class SYSFS(Page):
 
     def _safe_addstr(self, y, x, text, attr=0):
         try:
-            self.stdscr.addstr(y, x, text, attr)
+            self._view.addstr(y, x, text, attr)
         except curses.error:
             pass
 
@@ -662,6 +666,7 @@ class SYSFS(Page):
 
     def draw(self, key, mouse):
         _, width, first = self.size_page()
+        self._view = self._scroll.begin(first + 1)
         y = first + 2  # blank line under Model header
         y = self._draw_throttle(y, width)
         y = self._draw_devfreq(y, width)
@@ -669,4 +674,11 @@ class SYSFS(Page):
         y = self._draw_rails(y, width)
         y = self._draw_fans(y, width)
         y = self._draw_nvpmodel(y, width)
+        self._scroll.end()
+
+    def keyboard(self, key):
+        self._scroll.keyboard(key)
+
+    def wheel(self, direction):
+        self._scroll.wheel(direction)
 # EOF

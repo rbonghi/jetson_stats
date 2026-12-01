@@ -29,6 +29,10 @@ from .lib.colors import NColors
 from .lib.common import check_curses, set_xterm_title
 # Create logger
 logger = logging.getLogger(__name__)
+# Keys that ScrollView pages act on every time, even when repeated
+SCROLL_KEYS = (curses.KEY_UP, curses.KEY_DOWN, curses.KEY_PPAGE, curses.KEY_NPAGE)
+
+
 # Initialization abstract class
 # In according with: https://gist.github.com/alanjcastonguay/25e4db0edd3534ab732d6ff615ca9fc1
 ABC = abc.ABCMeta('ABC', (object,), {})
@@ -67,6 +71,10 @@ class Page(ABC):
         pass
 
     def keyboard(self, key):
+        pass
+
+    def wheel(self, direction):
+        """ Mouse wheel: direction is -1 (up) or +1 (down) """
         pass
 
 
@@ -120,8 +128,8 @@ class JTOPGUI:
         # our program. We can make curses give us nicer values (such as curses.KEY_LEFT)
         # so it is easier on us.
         self.stdscr.keypad(True)
-        # Enable mouse mask
-        _, _ = curses.mousemask(curses.BUTTON1_CLICKED)
+        # Enable mouse mask (clicks + wheel; BUTTON5 is missing on old ncurses builds)
+        _, _ = curses.mousemask(curses.BUTTON1_CLICKED | curses.BUTTON4_PRESSED | getattr(curses, 'BUTTON5_PRESSED', 0))
         # Refreshing page curses loop
         # https://stackoverflow.com/questions/54409978/python-curses-refreshing-text-with-a-loop
         self.stdscr.nodelay(1)
@@ -295,17 +303,29 @@ class JTOPGUI:
         # Check event mouse
         if event == curses.KEY_MOUSE:
             try:
-                _, mx, my, _, _ = curses.getmouse()
-                # Run event menu controller
-                status_mouse = self.event_menu(mx, my)
-                self.mouse = (mx, my)
+                _, mx, my, _, bstate = curses.getmouse()
+                wheel = 0
+                if bstate & curses.BUTTON4_PRESSED:
+                    wheel = -1
+                elif bstate & getattr(curses, 'BUTTON5_PRESSED', 0):
+                    wheel = 1
+                if wheel:
+                    # Wheel is never a click: don't feed it to the menu or page buttons
+                    page = self.pages[self.n_page]
+                    if not (page.dialog_window and page.dialog_window.enable_dialog_window):
+                        page.wheel(wheel)
+                else:
+                    # Run event menu controller
+                    status_mouse = self.event_menu(mx, my)
+                    self.mouse = (mx, my)
             except curses.error:
                 pass
         return status_keyboard or status_mouse
 
     def keyboard(self, event):
         self.key = event
-        if self.old_key != self.key:
+        # A held or quickly repeated scroll key must keep scrolling, so it skips the repeat check
+        if self.old_key != self.key or self.key in SCROLL_KEYS:
             # keyboard check list
             if self.key == curses.KEY_LEFT:
                 self.decrease(loop=True)
