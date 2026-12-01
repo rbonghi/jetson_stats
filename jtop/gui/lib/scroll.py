@@ -23,10 +23,10 @@ class ScrollView:
         Vertical scroll viewport for text pages that can be taller than the terminal.
 
         Pages draw with their usual absolute row numbers through `begin()`, which
-        returns a stdscr-like proxy. Rows are shifted up by the scroll offset and
-        anything outside [top, bottom) is dropped, so content never lands on the
-        menu bar. The tallest row drawn is remembered so the next frame can clamp
-        the offset and show the "more" hint.
+        returns a stdscr-like proxy that records the calls. `end()` then knows how
+        tall this frame is: it clamps the offset, reserves the hint row if the
+        content overflows, and replays the calls shifted up by the offset. Rows
+        outside [top, bottom) are dropped, so content never lands on the menu bar.
     """
 
     def __init__(self, stdscr):
@@ -34,26 +34,29 @@ class ScrollView:
         self.offset = 0
         self._top = 0
         self._bottom = 0
-        self._reserved = False
         self._max_y = 0
+        self._calls = []
 
     def begin(self, top):
-        height, _ = self.stdscr.getmaxyx()
         self._top = top
-        # Last row (height - 1) is the menu bar
-        self._bottom = height - 1
-        # Reserve one row for the hint when the last frame overflowed
-        self._reserved = self._max_y >= self._bottom
-        if self._reserved:
-            self._bottom -= 1
-        self.offset = max(0, min(self.offset, self._max_offset()))
-        self._max_y = 0
+        self._calls = []
+        # Viewport from the last frame, used to translate clicks during this draw
+        self._layout(self._max_y)
         return _ScrollProxy(self)
 
     def end(self):
-        """ Draw the scroll hint row, if the content overflows """
-        # Overflow first seen this frame: the hint row is reserved from the next one
-        if not self._reserved:
+        """ Clamp to this frame's height, draw the visible rows and the hint row """
+        self._max_y = max([call[1] for call in self._calls] or [0])
+        reserved = self._layout(self._max_y)
+        for name, y, x, args in self._calls:
+            screen_y = y - self.offset
+            if self._top <= screen_y < self._bottom:
+                try:
+                    getattr(self.stdscr, name)(screen_y, x, *args)
+                except curses.error:
+                    pass
+        self._calls = []
+        if not reserved:
             return
         visible = self._bottom - self._top
         total = self._max_y - self._top + 1
@@ -65,6 +68,17 @@ class ScrollView:
             self.stdscr.addstr(self._bottom, 0, ("{0:-^" + str(width - 1) + "}").format(hint)[:width - 1], curses.A_DIM)
         except curses.error:
             pass
+
+    def _layout(self, max_y):
+        """ Set the viewport bottom and clamp the offset for content ending at max_y """
+        height, _ = self.stdscr.getmaxyx()
+        # Last row (height - 1) is the menu bar; one more row for the hint on overflow
+        self._bottom = height - 1
+        reserved = max_y >= self._bottom
+        if reserved:
+            self._bottom -= 1
+        self.offset = max(0, min(self.offset, self._max_offset()))
+        return reserved
 
     def _max_offset(self):
         return max(0, self._max_y - self._bottom + 1)
@@ -92,52 +106,37 @@ class ScrollView:
         self.offset = max(0, min(self.offset + direction * step, self._max_offset()))
 
     def mouse(self, mouse):
-        """ Translate a screen click into page coordinates """
-        if not mouse:
-            return mouse
+        """ Translate a screen click into page coordinates; clicks outside the viewport are dropped """
+        if not mouse or not self._top <= mouse[1] < self._bottom:
+            return ()
         return (mouse[0], mouse[1] + self.offset)
-
-    def _map(self, y):
-        self._max_y = max(self._max_y, y)
-        screen_y = y - self.offset
-        if self._top <= screen_y < self._bottom:
-            return screen_y
-        return None
 
 
 class _ScrollProxy:
-    """ stdscr stand-in: y-addressed calls are shifted/clipped, the rest pass through """
+    """ stdscr stand-in: y-addressed calls are recorded for ScrollView.end(), the rest pass through """
 
     def __init__(self, view):
         self._view = view
 
-    def _call(self, name, y, x, *args):
-        screen_y = self._view._map(y)
-        if screen_y is None:
-            return
-        try:
-            getattr(self._view.stdscr, name)(screen_y, x, *args)
-        except curses.error:
-            pass
+    def _record(self, name, y, x, *args):
+        self._view._calls.append((name, y, x, args))
 
     def addstr(self, y, x, text, *args):
         # Clip at the right edge: curses would otherwise wrap onto the next row
         _, width = self._view.stdscr.getmaxyx()
-        text = text[:max(0, width - 1 - x)]
-        if text:
-            self._call('addstr', y, x, text, *args)
+        self._record('addstr', y, x, text[:max(0, width - 1 - x)], *args)
 
     def addnstr(self, y, x, *args):
-        self._call('addnstr', y, x, *args)
+        self._record('addnstr', y, x, *args)
 
     def addch(self, y, x, *args):
-        self._call('addch', y, x, *args)
+        self._record('addch', y, x, *args)
 
     def hline(self, y, x, *args):
-        self._call('hline', y, x, *args)
+        self._record('hline', y, x, *args)
 
     def chgat(self, y, x, *args):
-        self._call('chgat', y, x, *args)
+        self._record('chgat', y, x, *args)
 
     def __getattr__(self, name):
         return getattr(self._view.stdscr, name)

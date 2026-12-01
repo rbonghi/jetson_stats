@@ -29,6 +29,10 @@ from .lib.colors import NColors
 from .lib.common import check_curses, set_xterm_title
 # Create logger
 logger = logging.getLogger(__name__)
+# Keys that ScrollView pages act on every time, even when repeated
+SCROLL_KEYS = (curses.KEY_UP, curses.KEY_DOWN, curses.KEY_PPAGE, curses.KEY_NPAGE)
+
+
 # Initialization abstract class
 # In according with: https://gist.github.com/alanjcastonguay/25e4db0edd3534ab732d6ff615ca9fc1
 ABC = abc.ABCMeta('ABC', (object,), {})
@@ -320,7 +324,8 @@ class JTOPGUI:
 
     def keyboard(self, event):
         self.key = event
-        if self.old_key != self.key:
+        # A held or quickly repeated scroll key must keep scrolling, so it skips the repeat check
+        if self.old_key != self.key or self.key in SCROLL_KEYS:
             # keyboard check list
             if self.key == curses.KEY_LEFT:
                 self.decrease(loop=True)
