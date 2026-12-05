@@ -152,6 +152,7 @@ CUDA_TABLE = {
 # https://docs.nvidia.com/jetson/archives/r35.2.1/DeveloperGuide/text/IN/QuickStart.html
 MODULE_NAME_TABLE = {
     'p3834-0008': 'NVIDIA Jetson AGX Thor (Developer kit)',
+    'p3834-0000': 'NVIDIA Jetson Thor T4000',
     'p3767-0005': 'NVIDIA Jetson Orin Nano (Developer kit)',
     'p3767-0004': 'NVIDIA Jetson Orin Nano (4GB ram)',
     'p3767-0003': 'NVIDIA Jetson Orin Nano (8GB ram)',
