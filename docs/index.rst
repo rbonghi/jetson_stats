@@ -80,7 +80,9 @@ Compatibility
 jetson-stats is compatible with:
 
 * NVIDIA Clara AGX (experimental)
-* NVIDIA Jetson AGX Thor
+* NVIDIA Jetson Thor Series
+   * NVIDIA Jetson AGX Thor (T5000)
+   * NVIDIA Jetson Thor T4000
 * NVIDIA Jetson Orin Series
    * NVIDIA Jetson Orin Nano
    * NVIDIA Jetson Orin NX

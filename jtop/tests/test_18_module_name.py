@@ -22,6 +22,8 @@ from ..core import jetson_variables
 @pytest.mark.parametrize("part_number, module", [
     # Read from the EEPROM of a Jetson AGX Thor Developer Kit
     ('699-13834-0008-400 H.1', 'NVIDIA Jetson AGX Thor (Developer kit)'),
+    # Jetson Thor T4000 module reports P-Number p3834-0000 (revision suffix is illustrative)
+    ('699-13834-0000-000 A.0', 'NVIDIA Jetson Thor T4000'),
     # Reported for a Jetson AGX Orin Industrial (#598)
     ('699-13701-0008-500 R.0', 'NVIDIA Jetson AGX Orin Industrial (64GB ram)'),
 ])
