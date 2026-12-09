@@ -146,4 +146,40 @@ def test_already_active_profile_is_saved(tmp_path, monkeypatch):
     monkeypatch.setattr(FanService, "get_profile", lambda self, name: "manual")
     assert svc.set_profile("pwmfan", "manual")
     assert svc._config.data["fan"]["pwmfan"]["profile"] == "manual"
+
+
+def test_profile_run_by_nvfancontrol_keeps_its_zones(tmp_path, monkeypatch):
+    # jtop.service restarts while nvfancontrol runs "quiet" and keeps the zone in user_space:
+    # restoring step_wise would leave the kernel governor and nvfancontrol both driving the fan
+    zone = make_zone(tmp_path, 0, "user_space", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "quiet", {zone: "step_wise"})
+    svc._nvfancontrol = True
+    monkeypatch.setattr(FanService, "get_profile", lambda self, name: "quiet")
+    assert svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "user_space"
+
+
+def test_auto_profile_after_manual_restores_governor_with_nvfancontrol(tmp_path, monkeypatch):
+    # From manual (nvfancontrol stopped) to quiet: the governor is back before nvfancontrol restarts
+    zone = make_zone(tmp_path, 0, "user_space", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "manual", {zone: "step_wise"})
+    svc._nvfancontrol = True
+    commands = []
+    monkeypatch.setattr(FanService, "get_profile", lambda self, name: "manual")
+    monkeypatch.setattr(fan_mod, "nvfancontrol_is_active", lambda: False)
+    monkeypatch.setattr(fan_mod, "change_nvfancontrol_default", lambda key, value: None)
+    monkeypatch.setattr(fan_mod.os, "system", commands.append)
+    assert svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "step_wise"
+    assert commands == ["systemctl start nvfancontrol"]
+
+
+def test_active_auto_profile_without_nvfancontrol_restores_governor(tmp_path, monkeypatch):
+    # Without nvfancontrol the kernel drives the fan in the automatic profile, so a zone left in
+    # user_space (e.g. jtop stopped while in manual) goes back to the governor
+    zone = make_zone(tmp_path, 0, "user_space", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "quiet", {zone: "step_wise"})
+    monkeypatch.setattr(FanService, "get_profile", lambda self, name: "quiet")
+    assert svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "step_wise"
 # EOF
