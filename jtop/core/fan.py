@@ -681,15 +681,21 @@ class FanService(object):
         if name not in self._fan_list:
             logger.error("Fan \"%s\" does not exist", name)
             return False
-        current = self.get_profile(name)
+        current = None
         if profile in self._fan_list[name]['profile']:
-            if self._nvfancontrol and profile != FAN_MANUAL_NAME and profile == current:
-                # nvfancontrol already runs this profile and keeps the fan's thermal zones in
-                # user_space. It is not restarted below, so restoring the kernel governor here
-                # (e.g. when jtop.service restarts) would leave both driving the fan.
-                logger.info("Fan %s: nvfancontrol runs profile %s, thermal zones left to it", name, profile)
+            if self._nvfancontrol and profile != FAN_MANUAL_NAME:
+                current = self.get_profile(name)
+            if profile == current:
+                # nvfancontrol already runs this profile and drives the fan from user space. It is
+                # not restarted below, so restoring the kernel governor here (e.g. when jtop.service
+                # restarts) would leave both driving the fan. Keep the fan's thermal zones in
+                # user_space instead: this also fixes a zone an earlier jtop left on the governor.
+                logger.info("Fan %s: nvfancontrol runs profile %s, thermal zones kept in user_space", name, profile)
+                self._set_kernel_control(name, False)
             else:
                 self._set_kernel_control(name, profile != FAN_MANUAL_NAME)
+        if current is None:
+            current = self.get_profile(name)
         if profile == current:
             logger.warning("Fan %s profile %s already active", name, profile)
             # Still record it: set_speed() decides from the saved profile
