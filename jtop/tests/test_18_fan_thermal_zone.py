@@ -18,6 +18,8 @@
 
 import os
 
+import pytest
+
 from ..core import fan as fan_mod
 from ..core.fan import FanService, assign_fan_thermal_zones, get_fan_thermal_zones
 
@@ -146,4 +148,65 @@ def test_already_active_profile_is_saved(tmp_path, monkeypatch):
     monkeypatch.setattr(FanService, "get_profile", lambda self, name: "manual")
     assert svc.set_profile("pwmfan", "manual")
     assert svc._config.data["fan"]["pwmfan"]["profile"] == "manual"
+
+
+def test_profile_run_by_nvfancontrol_keeps_its_zones(tmp_path, monkeypatch):
+    # jtop.service restarts while nvfancontrol runs "quiet" and keeps the zone in user_space:
+    # restoring step_wise would leave the kernel governor and nvfancontrol both driving the fan
+    zone = make_zone(tmp_path, 0, "user_space", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "quiet", {zone: "step_wise"})
+    svc._nvfancontrol = True
+    monkeypatch.setattr(FanService, "get_profile", lambda self, name: "quiet")
+    assert svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "user_space"
+
+
+def test_profile_run_by_nvfancontrol_fixes_a_zone_left_on_the_governor(tmp_path, monkeypatch):
+    # An earlier jtop put the zone back to step_wise while nvfancontrol kept running "quiet"
+    zone = make_zone(tmp_path, 0, "step_wise", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "quiet", {zone: "step_wise"})
+    svc._nvfancontrol = True
+    monkeypatch.setattr(FanService, "get_profile", lambda self, name: "quiet")
+    assert svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "user_space"
+
+
+def test_auto_profile_after_manual_restores_governor_with_nvfancontrol(tmp_path, monkeypatch):
+    # From manual (nvfancontrol stopped) to quiet: the governor is back before nvfancontrol restarts
+    zone = make_zone(tmp_path, 0, "user_space", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "manual", {zone: "step_wise"})
+    svc._nvfancontrol = True
+    commands = []
+    monkeypatch.setattr(FanService, "get_profile", lambda self, name: "manual")
+    monkeypatch.setattr(fan_mod, "nvfancontrol_is_active", lambda: False)
+    monkeypatch.setattr(fan_mod, "change_nvfancontrol_default", lambda key, value: None)
+    monkeypatch.setattr(fan_mod.os, "system", commands.append)
+    assert svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "step_wise"
+    assert commands == ["systemctl start nvfancontrol"]
+
+
+def test_active_auto_profile_without_nvfancontrol_restores_governor(tmp_path, monkeypatch):
+    # Without nvfancontrol the kernel drives the fan in the automatic profile, so a zone left in
+    # user_space (e.g. jtop stopped while in manual) goes back to the governor
+    zone = make_zone(tmp_path, 0, "user_space", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "quiet", {zone: "step_wise"})
+    monkeypatch.setattr(FanService, "get_profile", lambda self, name: "quiet")
+    assert svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "step_wise"
+
+
+def test_governor_restored_before_reading_the_profile_without_nvfancontrol(tmp_path, monkeypatch):
+    # Without nvfancontrol the zone is handed back before the profile is read, so a failed
+    # read of temp_control still leaves the kernel governor in charge
+    zone = make_zone(tmp_path, 0, "user_space", ["pwm-fan"])
+    svc, _ = make_service(tmp_path, "quiet", {zone: "step_wise"})
+
+    def unreadable(self, name):
+        raise OSError("temp_control unreadable")
+
+    monkeypatch.setattr(FanService, "get_profile", unreadable)
+    with pytest.raises(OSError):
+        svc.set_profile("pwmfan", "quiet")
+    assert policy(zone) == "step_wise"
 # EOF
