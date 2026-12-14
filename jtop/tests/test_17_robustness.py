@@ -99,8 +99,8 @@ def test_interval_lower_bound(requested, expected):
 
 # --- #950: Thor boots before NVML is ready ----------------------------------
 
-@pytest.mark.parametrize("startup_error", [None, RuntimeError("driver not ready")])
-def test_thor_gpu_recovers_after_boot(monkeypatch, startup_error):
+@pytest.mark.parametrize("startup", ["empty", "init_error", "count_error"])
+def test_thor_gpu_recovers_after_boot(monkeypatch, startup):
     monkeypatch.setattr(gpu, "is_thor", lambda: True)
     monkeypatch.setattr(gpu, "check_jetpack_version", lambda: True)
     monkeypatch.setattr(gpu, "NVML_AVAILABLE", True)
@@ -108,12 +108,16 @@ def test_thor_gpu_recovers_after_boot(monkeypatch, startup_error):
     monkeypatch.setattr(gpu, "find_dgpu", lambda: {})
     nvml = Mock()
     monkeypatch.setitem(sys.modules, "pynvml", nvml)
-    nvml.nvmlInit.side_effect = startup_error
+    if startup == "init_error":
+        nvml.nvmlInit.side_effect = RuntimeError("driver not ready")
+    elif startup == "count_error":
+        nvml.nvmlDeviceGetCount.side_effect = RuntimeError("enumeration failed")
     nvml.nvmlDeviceGetCount.return_value = 0
     service = gpu.GPUService()
     assert service.get_status() == {}
 
     nvml.nvmlInit.side_effect = None
+    nvml.nvmlDeviceGetCount.side_effect = None
     nvml.nvmlDeviceGetCount.return_value = 1
     nvml.nvmlDeviceGetName.return_value = "NVIDIA Thor"
     nvml.nvmlDeviceGetUtilizationRates.return_value.gpu = 47
@@ -121,4 +125,7 @@ def test_thor_gpu_recovers_after_boot(monkeypatch, startup_error):
     nvml.nvmlDeviceGetPowerUsage.return_value = None
     nvml.nvmlDeviceGetPowerManagementLimit.return_value = None
     assert service.get_status()["Thor"]["status"]["load"] == 47
+    # One startup probe and two polls. Only successful initializations need closing.
+    assert nvml.nvmlInit.call_count == 3
+    assert nvml.nvmlShutdown.call_count == (1 if startup == "init_error" else 3)
 # EOF

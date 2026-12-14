@@ -286,10 +286,11 @@ def nvml_read_gpu_status() -> Dict[str, Dict[str, Any]]:
         - power_control: Power control method ('nvml')
     """
     gpu_data: Dict[str, Dict[str, Any]] = {}
-
+    initialized = False
     try:
         import pynvml
         pynvml.nvmlInit()
+        initialized = True
 
         device_count = pynvml.nvmlDeviceGetCount()
         # comment out next line which writes every second to journalctl. Enable locally if needed.
@@ -395,10 +396,11 @@ def nvml_read_gpu_status() -> Dict[str, Dict[str, Any]]:
                 'power_control': 'nvml'
             }
 
-        pynvml.nvmlShutdown()
-
     except Exception as e:
         logger.debug(f"NVML error: {e}")
+    finally:
+        if initialized:
+            _safe_nvml_call(pynvml.nvmlShutdown)
 
     return gpu_data
 
@@ -589,8 +591,10 @@ class GPUService(object):
         try:
             import pynvml
             pynvml.nvmlInit()
-            device_count = pynvml.nvmlDeviceGetCount()
-            pynvml.nvmlShutdown()
+            try:
+                device_count = pynvml.nvmlDeviceGetCount()
+            finally:
+                pynvml.nvmlShutdown()
 
             if device_count == 0:
                 logger.info("NVML detected 0 devices")
