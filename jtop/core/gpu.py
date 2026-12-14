@@ -548,7 +548,8 @@ class GPUService(object):
         # sysfs interface is fully present even though NVML reports almost
         # nothing (NVMLError_NotSupported for load, clocks, memory, processes)
         # -- is better served by the traditional sysfs path.
-        if not is_thor():
+        thor = is_thor()
+        if not thor:
             self._initialize_traditional_gpus()
             if self._gpu_list:
                 logger.info("Using sysfs (devfreq) GPU monitoring")
@@ -564,7 +565,8 @@ class GPUService(object):
             logger.warning("No sysfs iGPU detected yet; will keep probing sysfs (NVML used meanwhile)")
 
         # Fall back to NVML on JetPack 7.0+ (Thor, or boards without a sysfs iGPU)
-        if check_jetpack_version() and NVML_AVAILABLE:
+        can_use_nvml = check_jetpack_version() and NVML_AVAILABLE
+        if can_use_nvml:
             if self._try_nvml_init():
                 return True
             logger.info("NVML initialization failed, falling back to traditional method")
@@ -574,6 +576,11 @@ class GPUService(object):
         # Last resort: traditional sysfs (covers any board not handled above)
         if not self._gpu_list:
             self._initialize_traditional_gpus()
+        if thor and can_use_nvml and not self._gpu_list:
+            # The driver may not be ready at boot. The regular NVML status
+            # reader already retries initialization and enumeration each tick.
+            logger.info("No sysfs GPU on Thor; will keep polling NVML")
+            return True
         return False
 
     def _try_nvml_init(self):
