@@ -21,6 +21,7 @@ from math import ceil
 from functools import lru_cache
 import curses
 from collections import deque
+from .colors import color_pair, has_colors, init_pair
 from .common import check_curses
 
 
@@ -77,7 +78,7 @@ class Chart(object):
                     if idx_name < 1:
                         continue
                     second_color = self.color_chart[color_set[1]] if color_set[1] < len(self.color_chart) else curses.COLOR_BLACK
-                    curses.init_pair(idx_name, self.color_chart[color_set[0]], second_color)
+                    init_pair(idx_name, self.color_chart[color_set[0]], second_color)
         except (curses.error, ValueError):
             curses.use_default_colors()
         # Update counter colors
@@ -115,7 +116,7 @@ class Chart(object):
 
     @check_curses
     def draw(self, stdscr, size_x, size_y, label="", y_label=True):
-        curses.init_pair(Chart.OFFSET_COLOR_TEXT, self.color_text, curses.COLOR_BLACK)
+        init_pair(Chart.OFFSET_COLOR_TEXT, self.color_text, curses.COLOR_BLACK)
         # Evaluate Diplay X, and Y size
         displayX = size_x[1] - size_x[0] + 1
         # displayY = size_y[1] - size_y[0] - 1
@@ -123,7 +124,7 @@ class Chart(object):
         stdscr.addstr(size_y[0], size_x[0], self.name, curses.A_BOLD)
         if label:
             stdscr.addstr(size_y[0], size_x[0] + len(self.name) + 1, label[:displayX - len(self.name)],
-                          curses.color_pair(Chart.OFFSET_COLOR_TEXT) | curses.A_BOLD)
+                          color_pair(Chart.OFFSET_COLOR_TEXT) | curses.A_BOLD)
         # Draw ticks and labels
         self._plot_x_axis(stdscr, size_x, size_y, label=y_label)
         # Plot chart shape and labels
@@ -207,6 +208,7 @@ class Chart(object):
         # Draw all chart
         color_step = len(self.color_chart)
         color_offset = Chart.OFFSET_COLOR_CHART + self._color_obj_counter
+        monochrome = not has_colors()
         for idx, values in enumerate(reversed(points)):
             pos_x = size_plot_x[1] - idx
             if pos_x < size_plot_x[0]:
@@ -214,6 +216,9 @@ class Chart(object):
             if self.fill:
                 # Height of each series in 1/8 of a row
                 targets = [min(max(value, 0) * size_y * 8 / self.max_val, size_y * 8) for value in values]
+                if monochrome:
+                    # A single foreground color can only show the outer edge of the fill.
+                    targets = [max(targets, default=0)]
                 if all(x >= y for x, y in zip(targets, targets[1:])):
                     # Stacked chart: fit the boundaries so every cell has at most two colors
                     tops = Chart._stacked_tops(tuple(round(x, 2) for x in targets), size_y * 8)
@@ -227,12 +232,12 @@ class Chart(object):
                         # Lower 1/8 (\u2581) to 7/8 (\u2587) block, background for the rest of the cell
                         # Color pair index: 0 = black background, k = background of series fg - k
                         glyph, pair = chr(0x2580 + fg_h), color_offset + fg * color_step + (fg - bg if bg is not None else 0)
-                    stdscr.addstr(size_plot_y[1] - n, pos_x, glyph.encode('utf-8'), curses.color_pair(pair))
+                    stdscr.addstr(size_plot_y[1] - n, pos_x, glyph.encode('utf-8'), color_pair(pair))
             else:
                 for value in values:
                     cell_val = min(value * size_y / self.max_val, size_y)
                     if cell_val > 0:
-                        stdscr.addstr(size_plot_y[1] - int(cell_val), pos_x, self.line, curses.color_pair(Chart.OFFSET_COLOR_TEXT))
+                        stdscr.addstr(size_plot_y[1] - int(cell_val), pos_x, self.line, color_pair(Chart.OFFSET_COLOR_TEXT))
 
     @staticmethod
     @lru_cache(maxsize=256)

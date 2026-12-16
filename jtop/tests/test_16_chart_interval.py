@@ -18,6 +18,7 @@
 import pytest
 from ..gui.lib import chart
 from ..gui.lib.chart import Chart
+from ..gui.lib.colors import NColors
 
 
 class FakeJetson(object):
@@ -74,4 +75,44 @@ def draw_chart(interval):
 ])
 def test_chart_draws_with_long_interval(no_terminal, interval, labels):
     assert draw_chart(interval) == labels
+
+
+@pytest.mark.parametrize("colors", [None, 0])
+def test_monochrome_chart(no_terminal, monkeypatch, colors):
+    if colors is None:
+        monkeypatch.delattr(chart.curses, "COLORS", raising=False)
+    else:
+        monkeypatch.setattr(chart.curses, "COLORS", colors, raising=False)
+
+    def unexpected(*args):
+        pytest.fail("used a color pair on a monochrome terminal")
+
+    for name in ["init_pair", "use_default_colors", "color_pair"]:
+        monkeypatch.setattr(chart.curses, name, unexpected)
+    NColors(color_filter=False)
+    NColors.init_grey(14)
+    assert NColors.red() == chart.curses.A_NORMAL
+    assert NColors.igreen() == chart.curses.A_REVERSE
+
+    # With no background color the two bands must be drawn as one 6/8 block.
+    plot = Chart(FakeJetson(1.0), "RAM", lambda *_: {"max": 8, "value": [6, 2]}, color_chart=[1, 2])
+    plot.update(None)
+    screen = FakeScreen()
+    plot.draw(screen, [1, 79], [1, 3], label="used")
+    assert "used" in screen.text
+    assert set(item for item in screen.text if isinstance(item, bytes)) == {u"\u2586".encode("utf-8")}
+
+
+@pytest.mark.parametrize("colors", [8, 256])
+def test_color_pairs(no_terminal, monkeypatch, colors):
+    pairs = {}
+    monkeypatch.setattr(chart.curses, "COLORS", colors, raising=False)
+    monkeypatch.setattr(chart.curses, "init_pair", lambda num, fg, bg: pairs.update({num: (fg, bg)}))
+    monkeypatch.setattr(chart.curses, "color_pair", lambda num: num)
+    NColors(color_filter=True)
+    assert pairs[NColors.red()] == (chart.curses.COLOR_BLUE, chart.curses.COLOR_BLACK)
+    assert pairs[NColors.igreen()] == (chart.curses.COLOR_WHITE, chart.curses.COLOR_GREEN)
+    draw_chart(1.0)
+    assert Chart.OFFSET_COLOR_CHART in pairs
+    assert Chart.OFFSET_COLOR_TEXT in pairs
 # EOF

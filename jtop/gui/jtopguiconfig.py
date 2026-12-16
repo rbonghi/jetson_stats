@@ -21,7 +21,7 @@ import curses
 import logging
 # local modules
 from ..core.common import get_var
-from .lib.colors import NColors
+from .lib.colors import NColors, init_pair
 # Create logger
 logger = logging.getLogger(__name__)
 # Gui refresh rate
@@ -36,8 +36,8 @@ JTOP_MENU_DESCRIPTION = 2
 class JTOPCONFIG:
 
     def __init__(self, stdscr, main_page):
-        curses.init_pair(1, curses.COLOR_RED, curses.COLOR_BLACK)
-        curses.init_pair(2, curses.COLOR_GREEN, curses.COLOR_BLACK)
+        init_pair(1, curses.COLOR_RED, curses.COLOR_BLACK)
+        init_pair(2, curses.COLOR_GREEN, curses.COLOR_BLACK)
         # Initialize variables
         self._current_menu = main_page
         self._previous_menu = main_page
