@@ -18,7 +18,23 @@
 import curses
 
 
+def has_colors():
+    # start_color() can leave COLORS unset. Our palette needs all eight base colors.
+    return getattr(curses, 'COLORS', 0) >= 8
+
+
+def init_pair(num, fg, bg):
+    if has_colors():
+        curses.init_pair(num, fg, bg)
+
+
+def color_pair(num, fallback=curses.A_NORMAL):
+    return curses.color_pair(num) if has_colors() else fallback
+
+
 def init_colorscale_pair(num, fg, bg):
+    if not has_colors():
+        return
     curses.init_pair(num, fg if curses.COLORS >= 256 else curses.COLOR_WHITE, bg if curses.COLORS >= 256 else curses.COLOR_BLACK)
 
 
@@ -39,6 +55,8 @@ class NColors:
     iCYAN = 12
 
     def __init__(self, color_filter):
+        if not has_colors():
+            return
         # Define pairing colors
         curses.init_pair(NColors.RED, curses.COLOR_RED if not color_filter else curses.COLOR_BLUE, curses.COLOR_BLACK)
         curses.init_pair(NColors.GREEN, curses.COLOR_GREEN, curses.COLOR_BLACK)
@@ -65,49 +83,49 @@ class NColors:
 
     @staticmethod
     def red():
-        return curses.color_pair(NColors.RED)
+        return color_pair(NColors.RED)
 
     @staticmethod
     def green():
-        return curses.color_pair(NColors.GREEN)
+        return color_pair(NColors.GREEN)
 
     @staticmethod
     def yellow():
-        return curses.color_pair(NColors.YELLOW)
+        return color_pair(NColors.YELLOW)
 
     @staticmethod
     def blue():
-        return curses.color_pair(NColors.BLUE)
+        return color_pair(NColors.BLUE)
 
     @staticmethod
     def magenta():
-        return curses.color_pair(NColors.MAGENTA)
+        return color_pair(NColors.MAGENTA)
 
     @staticmethod
     def cyan():
-        return curses.color_pair(NColors.CYAN)
+        return color_pair(NColors.CYAN)
 
     @staticmethod
     def ired():
-        return curses.color_pair(NColors.iRED)
+        return color_pair(NColors.iRED, curses.A_REVERSE)
 
     @staticmethod
     def igreen():
-        return curses.color_pair(NColors.iGREEN)
+        return color_pair(NColors.iGREEN, curses.A_REVERSE)
 
     @staticmethod
     def iyellow():
-        return curses.color_pair(NColors.iYELLOW)
+        return color_pair(NColors.iYELLOW, curses.A_REVERSE)
 
     @staticmethod
     def iblue():
-        return curses.color_pair(NColors.iBLUE)
+        return color_pair(NColors.iBLUE, curses.A_REVERSE)
 
     @staticmethod
     def imagenta():
-        return curses.color_pair(NColors.iMAGENTA)
+        return color_pair(NColors.iMAGENTA, curses.A_REVERSE)
 
     @staticmethod
     def icyan():
-        return curses.color_pair(NColors.iCYAN)
+        return color_pair(NColors.iCYAN, curses.A_REVERSE)
 # EOF

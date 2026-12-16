@@ -146,7 +146,7 @@ class GPU(Page):
 
     def __init__(self, stdscr, jetson):
         super(GPU, self).__init__("GPU", stdscr, jetson)
-        COLOR_GREY = 240 if curses.COLORS >= 256 else curses.COLOR_WHITE
+        COLOR_GREY = 240 if getattr(curses, 'COLORS', 0) >= 256 else curses.COLOR_WHITE
         self.draw_gpus = {}
         for gpu_name in self.jetson.gpu:
             type_gpu = "i" if self.jetson.gpu[gpu_name]["type"] == "integrated" else "d"

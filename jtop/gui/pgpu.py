@@ -67,7 +67,7 @@ class GPU(Page):
     def __init__(self, stdscr, jetson):
         super(GPU, self).__init__("GPU", stdscr, jetson)
         # Check if grey exist otherwise use white
-        COLOR_GREY = 240 if curses.COLORS >= 256 else curses.COLOR_WHITE
+        COLOR_GREY = 240 if getattr(curses, 'COLORS', 0) >= 256 else curses.COLOR_WHITE
         # Initialize GPU chart
         self.draw_gpus = {}
         for gpu_name in self.jetson.gpu:
