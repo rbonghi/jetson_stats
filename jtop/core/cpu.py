@@ -204,7 +204,7 @@ class CPUService(object):
                         # https://rosettacode.org/wiki/Linux_CPU_utilization
                         delta = [now - last for now, last in zip(fields, self._cpu_total['last_cpu'])]
                         # Update last value
-                        self._cpu_total['last_cpu'] = deepcopy(delta)
+                        self._cpu_total['last_cpu'] = deepcopy(fields)
                         # Store utilization
                         total = get_utilization(delta)
                 else:
