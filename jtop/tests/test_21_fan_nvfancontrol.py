@@ -51,14 +51,14 @@ def make_service(monkeypatch, tmp_path):
     monkeypatch.setattr(fan, "nvfancontrol_is_active", lambda: isfile(str(conf)))
     monkeypatch.setattr(fan, "nvfancontrol_query", lambda: {'fan1': {'profile': 'cool', 'governor': 'pid', 'control': 'open_loop'}})
 
-    def make(num_fans, with_conf=True):
+    def make(num_fans, with_conf=True, text=NVFANCONTROL_CONF):
         for idx in range(num_fans):
             node = tmp_path / "hwmon" / "hwmon{idx}".format(idx=idx)
             node.mkdir(parents=True)
             (node / "name").write_text("pwmfan\n")
             (node / "pwm1").write_text("0\n")
         if with_conf:
-            conf.write_text(NVFANCONTROL_CONF)
+            conf.write_text(text)
         return fan.FanService(FakeConfig()), commands
     return make
 
@@ -79,6 +79,16 @@ def test_speed_of_a_manual_only_fan_keeps_nvfancontrol(make_service, tmp_path):
     assert commands == []
     # The fan driven by nvfancontrol still stops it for the manual profile
     service.set_profile('pwmfan', 'manual')
+    assert commands == ['systemctl stop nvfancontrol']
+
+
+def test_speed_of_a_fan_with_only_a_manual_section(make_service):
+    service, commands = make_service(1, text="<FAN 1>\n    FAN_PROFILE manual {\n    }\n")
+    assert service.get_configs() == {'pwmfan': ['manual']}
+    service.set_profile('pwmfan', 'manual')
+    del commands[:]
+    # nvfancontrol is active again, e.g. after a restart, and would override the speed
+    service.set_speed('pwmfan', 100, 0)
     assert commands == ['systemctl stop nvfancontrol']
 
 

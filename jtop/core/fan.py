@@ -432,6 +432,7 @@ def _merge_nvfan_metadata(fan_list, nv_fan_modes):
         fan_name = next(iter(fan_list))
         nv_name = next(iter(nv_fan_modes))
         fan_list[fan_name].update(nv_fan_modes[nv_name])
+        fan_list[fan_name]['nvfan'] = nv_name
         if 'profile' in fan_list[fan_name] and FAN_MANUAL_NAME not in fan_list[fan_name]['profile']:
             fan_list[fan_name]['profile'] += [FAN_MANUAL_NAME]
         return
@@ -440,6 +441,7 @@ def _merge_nvfan_metadata(fan_list, nv_fan_modes):
     for fan_name in fan_list:
         if fan_name in nv_fan_modes:
             fan_list[fan_name].update(nv_fan_modes[fan_name])
+            fan_list[fan_name]['nvfan'] = fan_name
             if 'profile' in fan_list[fan_name] and FAN_MANUAL_NAME not in fan_list[fan_name]['profile']:
                 fan_list[fan_name]['profile'] += [FAN_MANUAL_NAME]
 
@@ -758,7 +760,7 @@ class FanService(object):
         take_control = self._is_manual(name)
         if take_control:
             # Keep nvfancontrol running for the other fans if it does not drive this one
-            is_nvfan = self._fan_list[name]['profile'] != [FAN_MANUAL_NAME]
+            is_nvfan = 'nvfan' in self._fan_list[name]
             if self._nvfancontrol and is_nvfan and nvfancontrol_is_active():
                 os.system('systemctl stop nvfancontrol')
             if not self._set_kernel_control(name, False):
