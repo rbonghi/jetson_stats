@@ -432,6 +432,7 @@ def _merge_nvfan_metadata(fan_list, nv_fan_modes):
         fan_name = next(iter(fan_list))
         nv_name = next(iter(nv_fan_modes))
         fan_list[fan_name].update(nv_fan_modes[nv_name])
+        fan_list[fan_name]['nvfan'] = nv_name
         if 'profile' in fan_list[fan_name] and FAN_MANUAL_NAME not in fan_list[fan_name]['profile']:
             fan_list[fan_name]['profile'] += [FAN_MANUAL_NAME]
         return
@@ -440,6 +441,7 @@ def _merge_nvfan_metadata(fan_list, nv_fan_modes):
     for fan_name in fan_list:
         if fan_name in nv_fan_modes:
             fan_list[fan_name].update(nv_fan_modes[fan_name])
+            fan_list[fan_name]['nvfan'] = fan_name
             if 'profile' in fan_list[fan_name] and FAN_MANUAL_NAME not in fan_list[fan_name]['profile']:
                 fan_list[fan_name]['profile'] += [FAN_MANUAL_NAME]
 
@@ -448,6 +450,8 @@ def _merge_nvfan_metadata(fan_list, nv_fan_modes):
     remaining_nv = [n for n in nv_fan_modes if n not in fan_list]
     for fan_name, nv_name in zip(remaining_fans, remaining_nv):
         fan_list[fan_name].update(nv_fan_modes[nv_name])
+        # nvfancontrol reports the status with its own name (e.g. fan1)
+        fan_list[fan_name]['nvfan'] = nv_name
         if 'profile' in fan_list[fan_name] and FAN_MANUAL_NAME not in fan_list[fan_name]['profile']:
             fan_list[fan_name]['profile'] += [FAN_MANUAL_NAME]
 
@@ -582,6 +586,9 @@ class FanService(object):
             logger.info("Found nvfancontrol.service")
             nv_fan_modes = decode_nvfancontrol()
             _merge_nvfan_metadata(self._fan_list, nv_fan_modes)
+            for fan in self._fan_list.values():
+                # A fan without a <FAN> section in nvfancontrol.conf is not driven by nvfancontrol
+                fan.setdefault('profile', [FAN_MANUAL_NAME])
         else:
             for name, fan in self._fan_list.items():
                 self._fan_list[name]['profile'] = []
@@ -609,6 +616,12 @@ class FanService(object):
         for name, fan in fan_config.items():
             if 'profile' in fan:
                 profile = fan['profile']
+                if name in self._fan_list and profile not in self._fan_list[name]['profile']:
+                    # Saved before nvfancontrol.conf changed. Forget it: set_speed() decides from the saved profile
+                    logger.warning("Fan %s profile %s is not available anymore", name, profile)
+                    del fan['profile']
+                    self._config.set('fan', fan_config)
+                    continue
                 logger.info("Initialization %s", name)
                 self.set_profile(name, profile)
                 if profile == FAN_MANUAL_NAME and 'speed' in fan:
@@ -669,8 +682,9 @@ class FanService(object):
                 if len(self._fan_list) == 1 and len(nvfan_query) == 1:
                     only = next(iter(nvfan_query))
                     return nvfan_query[only].get('profile', FAN_MANUAL_NAME)
-                if name in nvfan_query:
-                    return nvfan_query[name].get('profile', FAN_MANUAL_NAME)
+                nvfan = self._fan_list[name].get('nvfan', name)
+                if nvfan in nvfan_query:
+                    return nvfan_query[nvfan].get('profile', FAN_MANUAL_NAME)
         else:
             if 'control' in self._fan_list[name]:
                 control_value = int(cat(self._fan_list[name]['control'])) == 1
@@ -751,7 +765,9 @@ class FanService(object):
         # In an automatic profile (e.g. restore() setting speed 0) leave them running.
         take_control = self._is_manual(name)
         if take_control:
-            if self._nvfancontrol and nvfancontrol_is_active():
+            # Keep nvfancontrol running for the other fans if it does not drive this one
+            is_nvfan = 'nvfan' in self._fan_list[name]
+            if self._nvfancontrol and is_nvfan and nvfancontrol_is_active():
                 os.system('systemctl stop nvfancontrol')
             if not self._set_kernel_control(name, False):
                 logger.error("Fan %s: kernel thermal control still active, speed not set", name)
@@ -800,8 +816,9 @@ class FanService(object):
                     fan_status[fan_name].update(nvfan_query[nv_name])
                 else:
                     for fan_name in fan_status:
-                        if fan_name in nvfan_query:
-                            fan_status[fan_name].update(nvfan_query[fan_name])
+                        nvfan = self._fan_list[fan_name].get('nvfan', fan_name)
+                        if nvfan in nvfan_query:
+                            fan_status[fan_name].update(nvfan_query[nvfan])
                         else:
                             fan_status[fan_name]['profile'] = FAN_MANUAL_NAME
             else:
