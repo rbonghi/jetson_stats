@@ -616,6 +616,12 @@ class FanService(object):
         for name, fan in fan_config.items():
             if 'profile' in fan:
                 profile = fan['profile']
+                if name in self._fan_list and profile not in self._fan_list[name]['profile']:
+                    # Saved before nvfancontrol.conf changed. Forget it: set_speed() decides from the saved profile
+                    logger.warning("Fan %s profile %s is not available anymore", name, profile)
+                    del fan['profile']
+                    self._config.set('fan', fan_config)
+                    continue
                 logger.info("Initialization %s", name)
                 self.set_profile(name, profile)
                 if profile == FAN_MANUAL_NAME and 'speed' in fan:

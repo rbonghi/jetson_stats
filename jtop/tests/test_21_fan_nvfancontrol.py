@@ -96,4 +96,16 @@ def test_missing_nvfancontrol_conf(make_service):
     service, _ = make_service(1, with_conf=False)
     assert service.get_configs() == {'pwmfan': ['manual']}
     assert service.get_status()['pwmfan']['profile'] == 'manual'
+
+
+def test_saved_profile_that_is_not_available_anymore(make_service, monkeypatch):
+    service, _ = make_service(2)
+    service._config.set('fan', {'pwmfan1': {'profile': 'cool', 'speed': [40, 0]}})
+    calls = []
+    monkeypatch.setattr(service, "_set_kernel_control", lambda name, enable: calls.append((name, enable)) or True)
+    service.initialization()
+    # The kernel keeps control of the fan until the user sets a speed
+    assert calls == []
+    service.set_speed('pwmfan1', 100, 0)
+    assert calls == [('pwmfan1', False)]
 # EOF
