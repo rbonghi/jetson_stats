@@ -106,10 +106,12 @@ def _ina3221_limit(limit_ma, shunt_uohm):
     """Return limit_ma if it is a configured limit, None if unset or unknown."""
     if not limit_ma or limit_ma <= 0:
         return None
-    if shunt_uohm and shunt_uohm > 0:
-        # Allow for the driver rounding the register value to whole mA.
-        if limit_ma * shunt_uohm >= _INA3221_FULL_SCALE_NV - shunt_uohm:
-            return None
+    # Without the shunt value a reset limit can't be told apart from a real one.
+    if not shunt_uohm or shunt_uohm <= 0:
+        return None
+    # Allow for the driver rounding the register value to whole mA.
+    if limit_ma * shunt_uohm >= _INA3221_FULL_SCALE_NV - shunt_uohm:
+        return None
     return limit_ma
 
 
@@ -480,7 +482,7 @@ class SYSFS(Page):
             self._safe_addstr(y, x, window, curses.A_DIM)
         return y + 2
 
-    def _draw_rail_ma(self, y, label, curr_ma, max_ma):
+    def _draw_rail_ma(self, y, label, curr_ma, max_ma, width):
         if curr_ma is None:
             self._safe_addstr(y, 3, "{:<18} n/a".format(label))
             return y + 1
@@ -491,18 +493,24 @@ class SYSFS(Page):
             self._safe_addstr(y, 3 + 19 + 14, " {:>6d}/{} mA".format(curr_ma, max_ma))
         else:
             # No configured limit: no bar, current in the same column as barred rows.
-            self._safe_addstr(y, 3 + 19 + 14, " {:>6d} mA".format(curr_ma))
+            # On a narrow terminal shift it left so curses doesn't drop it.
+            text = " {:>6d} mA".format(curr_ma)
+            x = 3 + 19 + 14
+            if x + len(text) > width:
+                x = max(3 + 19, width - len(text) - 1)
+            self._safe_addstr(y, x, text)
         return y + 1
 
-    def _draw_rails(self, y, _width):
+    def _draw_rails(self, y, width):
         y = self._panel_header(y, "POWER RAILS")
 
         if self._ina3221s:
             for hw in self._ina3221s:
                 for ch in (1, 2, 3):
-                    # Unpopulated channels have no label (e.g. Orin 0x41 ch1/ch3).
+                    # Unpopulated channels have no label (e.g. Orin 0x41 ch1/ch3) or,
+                    # on some device trees, an "NC" label; skip both as core/power.py does.
                     label = self._cached_str(os.path.join(hw, "in{}_label".format(ch)))
-                    if not label:
+                    if not label or "NC" in label:
                         continue
                     cur = self._cached_int(os.path.join(hw, "curr{}_input".format(ch)))
                     shunt = self._cached_int(os.path.join(hw, "shunt{}_resistor".format(ch)))
@@ -510,7 +518,7 @@ class SYSFS(Page):
                     limit = _ina3221_limit(self._cached_int(os.path.join(hw, "curr{}_max".format(ch))), shunt)
                     if limit is None:
                         limit = _ina3221_limit(self._cached_int(os.path.join(hw, "curr{}_crit".format(ch))), shunt)
-                    y = self._draw_rail_ma(y, label, cur, limit)
+                    y = self._draw_rail_ma(y, label, cur, limit, width)
         else:
             self._safe_addstr(y, 3, "ina3221 not present", curses.A_DIM)
             y += 1
