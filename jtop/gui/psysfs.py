@@ -90,6 +90,31 @@ def _hwmon_by_name(name):
     return None
 
 
+def _hwmons_by_name(name):
+    """All hwmon dirs with this name. AGX Orin has two INA3221 chips (0x40, 0x41)."""
+    return [h for h in sorted(glob(os.path.join(_HWMON, "hwmon*")))
+            if _read_str(os.path.join(h, "name")) == name]
+
+
+# INA3221 shunt-voltage full scale. A limit register left at its reset value
+# reads back as 163.8 mV / shunt, e.g. 81900 mA on a 2 mOhm shunt or 16380 mA
+# on 10 mOhm. That is the sensor's range, not a configured rail limit.
+_INA3221_FULL_SCALE_NV = 163_800_000  # mA * uOhm = nV
+
+
+def _ina3221_limit(limit_ma, shunt_uohm):
+    """Return limit_ma if it is a configured limit, None if unset or unknown."""
+    if not limit_ma or limit_ma <= 0:
+        return None
+    # Without the shunt value a reset limit can't be told apart from a real one.
+    if not shunt_uohm or shunt_uohm <= 0:
+        return None
+    # Allow for the driver rounding the register value to whole mA.
+    if limit_ma * shunt_uohm >= _INA3221_FULL_SCALE_NV - shunt_uohm:
+        return None
+    return limit_ma
+
+
 def _fmt_freq(v):
     """Format a frequency value. Heuristic: devfreq sysfs is in Hz, cpufreq
     (and nvpmodel.conf CPU entries) is in kHz. Any value above 10_000_000 is
@@ -225,7 +250,7 @@ class SYSFS(Page):
         # Panel 2 — devfreq nodes
         self._devfreq_nodes = sorted(glob(os.path.join(_DEVFREQ, "*")))
         # Panel 3 — INA rails + thermal zones
-        self._ina3221 = _hwmon_by_name("ina3221")
+        self._ina3221s = _hwmons_by_name("ina3221")
         self._ina238 = _hwmon_by_name("ina238")
         self._thermal_zones = sorted(glob(os.path.join(_THERMAL, "thermal_zone*")))
         # Panel 4 — fans: discover PWM controls and tachometers across all hwmons
@@ -457,30 +482,43 @@ class SYSFS(Page):
             self._safe_addstr(y, x, window, curses.A_DIM)
         return y + 2
 
-    def _draw_rail_ma(self, y, label, curr_ma, max_ma):
+    def _draw_rail_ma(self, y, label, curr_ma, max_ma, width):
         if curr_ma is None:
             self._safe_addstr(y, 3, "{:<18} n/a".format(label))
             return y + 1
+        self._safe_addstr(y, 3, "{:<18} ".format(label[:18]))
         if max_ma and max_ma > 0:
             frac = curr_ma / float(max_ma)
-            self._safe_addstr(y, 3, "{:<18} ".format(label[:18]))
             self._safe_addstr(y, 3 + 19, _bar(frac, 12), _bar_color(frac))
-            self._safe_addstr(y, 3 + 19 + 14, " {:>6d}/{:<6d} mA".format(curr_ma, max_ma))
+            self._safe_addstr(y, 3 + 19 + 14, " {:>6d}/{} mA".format(curr_ma, max_ma))
         else:
-            self._safe_addstr(y, 3, "{:<18} {:>6d} mA (no max)".format(label[:18], curr_ma))
+            # No configured limit: no bar, current in the same column as barred rows.
+            # On a narrow terminal shift it left so curses doesn't drop it.
+            text = " {:>6d} mA".format(curr_ma)
+            x = 3 + 19 + 14
+            if x + len(text) > width:
+                x = max(3 + 19, width - len(text) - 1)
+            self._safe_addstr(y, x, text)
         return y + 1
 
-    def _draw_rails(self, y, _width):
+    def _draw_rails(self, y, width):
         y = self._panel_header(y, "POWER RAILS")
 
-        if self._ina3221:
-            for ch in (1, 2, 3):
-                label = self._cached_str(os.path.join(self._ina3221, "in{}_label".format(ch)))
-                if not label:
-                    continue
-                cur = self._cached_int(os.path.join(self._ina3221, "curr{}_input".format(ch)))
-                mx = self._cached_int(os.path.join(self._ina3221, "curr{}_max".format(ch)))
-                y = self._draw_rail_ma(y, label, cur, mx)
+        if self._ina3221s:
+            for hw in self._ina3221s:
+                for ch in (1, 2, 3):
+                    # Unpopulated channels have no label (e.g. Orin 0x41 ch1/ch3) or,
+                    # on some device trees, an "NC" label; skip both as core/power.py does.
+                    label = self._cached_str(os.path.join(hw, "in{}_label".format(ch)))
+                    if not label or "NC" in label:
+                        continue
+                    cur = self._cached_int(os.path.join(hw, "curr{}_input".format(ch)))
+                    shunt = self._cached_int(os.path.join(hw, "shunt{}_resistor".format(ch)))
+                    # Prefer the warning limit; fall back to critical if only that is set.
+                    limit = _ina3221_limit(self._cached_int(os.path.join(hw, "curr{}_max".format(ch))), shunt)
+                    if limit is None:
+                        limit = _ina3221_limit(self._cached_int(os.path.join(hw, "curr{}_crit".format(ch))), shunt)
+                    y = self._draw_rail_ma(y, label, cur, limit, width)
         else:
             self._safe_addstr(y, 3, "ina3221 not present", curses.A_DIM)
             y += 1
@@ -499,12 +537,13 @@ class SYSFS(Page):
                 frac = p_uw / float(p_max_uw)
                 self._safe_addstr(y, 3, "{:<18} ".format("VIN (ina238)"))
                 self._safe_addstr(y, 3 + 19, _bar(frac, 12), _bar_color(frac))
-                self._safe_addstr(y, 3 + 19 + 14, " {:>5.1f}/{:<5.1f} W   {}".format(
+                # {:>6.1f} keeps the value right-aligned with the mA rails above.
+                self._safe_addstr(y, 3 + 19 + 14, " {:>6.1f}/{:.1f} W   {}".format(
                     p_uw / 1_000_000.0, p_max_uw / 1_000_000.0, extra))
                 y += 1
             elif p_uw is not None:
-                self._safe_addstr(y, 3, "{:<18} {:>5.1f} W   {}".format(
-                    "VIN (ina238)", p_uw / 1_000_000.0, extra))
+                self._safe_addstr(y, 3, "{:<18} ".format("VIN (ina238)"))
+                self._safe_addstr(y, 3 + 19 + 14, " {:>6.1f} W   {}".format(p_uw / 1_000_000.0, extra))
                 y += 1
         return y + 1
 
