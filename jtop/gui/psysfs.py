@@ -488,10 +488,10 @@ class SYSFS(Page):
         if max_ma and max_ma > 0:
             frac = curr_ma / float(max_ma)
             self._safe_addstr(y, 3 + 19, _bar(frac, 12), _bar_color(frac))
-            self._safe_addstr(y, 3 + 19 + 14, " {:>6d}/{:<6d} mA".format(curr_ma, max_ma))
+            self._safe_addstr(y, 3 + 19 + 14, " {:>6d}/{} mA".format(curr_ma, max_ma))
         else:
             # No configured limit: no bar, current in the same column as barred rows.
-            self._safe_addstr(y, 3 + 19 + 14, " {:>6d}        mA".format(curr_ma))
+            self._safe_addstr(y, 3 + 19 + 14, " {:>6d} mA".format(curr_ma))
         return y + 1
 
     def _draw_rails(self, y, _width):
@@ -529,12 +529,13 @@ class SYSFS(Page):
                 frac = p_uw / float(p_max_uw)
                 self._safe_addstr(y, 3, "{:<18} ".format("VIN (ina238)"))
                 self._safe_addstr(y, 3 + 19, _bar(frac, 12), _bar_color(frac))
-                self._safe_addstr(y, 3 + 19 + 14, " {:>5.1f}/{:<5.1f} W   {}".format(
+                # {:>6.1f} keeps the value right-aligned with the mA rails above.
+                self._safe_addstr(y, 3 + 19 + 14, " {:>6.1f}/{:.1f} W   {}".format(
                     p_uw / 1_000_000.0, p_max_uw / 1_000_000.0, extra))
                 y += 1
             elif p_uw is not None:
-                self._safe_addstr(y, 3, "{:<18} {:>5.1f} W   {}".format(
-                    "VIN (ina238)", p_uw / 1_000_000.0, extra))
+                self._safe_addstr(y, 3, "{:<18} ".format("VIN (ina238)"))
+                self._safe_addstr(y, 3 + 19 + 14, " {:>6.1f} W   {}".format(p_uw / 1_000_000.0, extra))
                 y += 1
         return y + 1
 
